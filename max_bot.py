@@ -905,6 +905,19 @@ def handle_event(event):
     handle_text(user_id, target, name, username, text)
 
 
+def process_updates(events, offset):
+    """Обработать события по порядку; не перепрыгивать через сбойное событие."""
+    for event in events:
+        try:
+            handle_event(event)
+        except Exception as e:
+            print("Ошибка обработки события:", e)
+            break
+        offset = max(offset, (event.get("update_id") or 0) + 1)
+        save_offset(offset)
+    return offset
+
+
 def main():
     minutes = RUN_MINUTES
     if "--minutes" in sys.argv:
@@ -966,13 +979,7 @@ def main():
             time.sleep(5)
             continue
 
-        for event in (data.get("updates") or []):
-            offset = max(offset, (event.get("update_id") or 0) + 1)
-            save_offset(offset)
-            try:
-                handle_event(event)
-            except Exception as e:
-                print("Ошибка обработки события:", e)
+        offset = process_updates(data.get("updates") or [], offset)
 
         # Недоставленные заявки повторяем раз в минуту, а не на каждом поллинге.
         if time.time() >= next_flush:

@@ -952,5 +952,36 @@ results.append(check("после отписки шаги расчёта снов
                      and any(b.get("payload") == "sub:check"
                              for b in all_buttons(DIALOG3))))
 
+# 16. Событие не подтверждается offset до успешной обработки; при сбое
+# последующие события из той же пачки ждут повтора вместе с ним.
+real_event_handler = max_bot.handle_event
+processed = []
+
+
+def fail_second_event(event):
+    processed.append(event["update_id"])
+    if event["update_id"] == 11:
+        raise RuntimeError("искусственный сбой")
+
+
+max_bot.handle_event = fail_second_event
+offset_path = max_bot.OFFSET_FILE
+max_bot.save_offset(10)
+offset = max_bot.process_updates([{"update_id": 10}, {"update_id": 11},
+                                  {"update_id": 12}], 10)
+results.append(check("сбойное событие сохраняет прежний offset и останавливает пачку",
+                     offset == 11 and max_bot.load_offset() == 11
+                     and processed == [10, 11],
+                     f"offset={offset}, обработаны={processed}"))
+processed.clear()
+max_bot.handle_event = lambda event: processed.append(event["update_id"])
+offset = max_bot.process_updates([{"update_id": 11}, {"update_id": 12}],
+                                 max_bot.load_offset())
+results.append(check("после повтора обработка продолжается с несохранённого события",
+                     offset == 13 and processed == [11, 12]
+                     and max_bot.load_offset() == 13,
+                     f"offset={offset}, обработаны={processed}"))
+max_bot.handle_event = real_event_handler
+
 print(f"\n{sum(results)}/{len(results)} проверок пройдено")
 sys.exit(0 if all(results) else 1)
