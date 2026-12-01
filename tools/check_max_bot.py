@@ -24,6 +24,7 @@ os.chdir(WORKDIR)
 os.environ.update({
     "MAX_BOT_TOKEN": "test-token",
     "MAX_ADMIN_CHAT_ID": "999",
+    "MAX_CHANNEL_ID": "-71062363105923",
     "MAX_OFFSET_FILE": os.path.join(WORKDIR, ".max_offset"),
     "MAX_DIALOGS_FILE": os.path.join(WORKDIR, ".max_dialogs.json"),
     "MAX_OPTIMIZER_FILE": os.path.join(WORKDIR, ".max_optimizer.json"),
@@ -35,6 +36,7 @@ import content  # noqa: E402
 import optimizer  # noqa: E402
 
 SENT = []
+SUBSCRIBED = True
 
 
 def fake_call(method, path, query=None, body=None, token=None):
@@ -42,6 +44,11 @@ def fake_call(method, path, query=None, body=None, token=None):
                  "body": body or {}, "token": token or max_bot.TOKEN})
     if path == "me":
         return {"username": "se14730534_1_bot", "name": "Оптимизатор"}
+    if path.endswith("/members"):
+        user_ids = (query or {}).get("user_ids") or []
+        members = ([{"user_id": user_ids[0], "join_time": 1}]
+                   if SUBSCRIBED and user_ids else [])
+        return {"members": members}
     return {"ok": True}
 
 
@@ -912,6 +919,38 @@ results.append(check("workflow даёт циклу токен на чтение 
                      and "try_refresh_content" in src_bot))
 results.append(check("цикл печатает, что подгрузка включена",
                      "подгрузка контента" in src_bot))
+
+# 15. Доступ к расчёту закрыт до подписки; после callback-проверки он открывается.
+USER3, DIALOG3 = 789012, "dialog-789012"
+SUBSCRIBED = False
+reset()
+max_bot.handle_bot_started({"user": {"user_id": USER3, "name": "Ирина"},
+                            "chat_id": DIALOG3})
+prompt_texts = texts_to(DIALOG3)
+prompt_buttons = all_buttons(DIALOG3)
+results.append(check("без подписки bot_started показывает ссылку на канал и проверку",
+                     any("подпишитесь" in t.lower() for t in prompt_texts)
+                     and any(b.get("url") == "https://max.ru/channel_noroutine"
+                             for b in prompt_buttons)
+                     and any(b.get("payload") == "sub:check" for b in prompt_buttons)))
+results.append(check("без подписки не создана сессия расчёта", session_of(USER3) is None))
+
+SUBSCRIBED = True
+reset()
+max_bot.handle_callback({"payload": "sub:check", "callback_id": "sub-cb",
+                         "user": {"user_id": USER3, "name": "Ирина"}})
+results.append(check("после подтверждённой подписки начинается шаг 1",
+                     (session_of(USER3) or {}).get("step") == "sphere"
+                     and any("Шаг 1 из 6" in t for t in texts_to(DIALOG3))))
+
+SUBSCRIBED = False
+reset()
+max_bot.handle_callback({"payload": "opt:s:it", "callback_id": "gated-cb",
+                         "user": {"user_id": USER3, "name": "Ирина"}})
+results.append(check("после отписки шаги расчёта снова заблокированы",
+                     (session_of(USER3) or {}).get("step") == "sphere"
+                     and any(b.get("payload") == "sub:check"
+                             for b in all_buttons(DIALOG3))))
 
 print(f"\n{sum(results)}/{len(results)} проверок пройдено")
 sys.exit(0 if all(results) else 1)

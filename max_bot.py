@@ -39,6 +39,8 @@ MAX_API = os.environ.get("MAX_API_BASE", "https://platform-api2.max.ru")
 # Пустой токен — не исключение, а штатная ситуация «секрет ещё не добавлен»:
 # main() честно скажет об этом и не станет молча крутить цикл.
 TOKEN = os.environ.get("MAX_BOT_TOKEN", "")
+MAX_CHANNEL_ID = os.environ.get("MAX_CHANNEL_ID", "-71062363105923")
+MAX_CHANNEL_URL = os.environ.get("MAX_CHANNEL_URL", "https://max.ru/channel_noroutine")
 ADMIN_CHAT_ID = os.environ.get("MAX_ADMIN_CHAT_ID", "")
 # Заявка должна приходить туда, где владелец уже читает лиды, — в диалог со
 # старым лид-ботом @se14730534_bot. Его токен — отдельный секрет
@@ -92,6 +94,10 @@ def text_unknown():
 
 def btn(text, payload):
     return {"type": "callback", "text": text, "payload": payload}
+
+
+BTN_SUBSCRIBE = {"type": "link", "text": "Подписаться на канал", "url": MAX_CHANNEL_URL}
+BTN_CHECK_SUB = btn("Я подписался", "sub:check")
 
 
 # ── API ──────────────────────────────────────────────────────────────────────
@@ -173,6 +179,57 @@ def answer_callback(callback_id, text):
     except RuntimeError as e:
         print("Не удалось ответить на callback:", e)
         return False
+
+
+def is_subscribed(user_id):
+    """Проверить участника канала; при ошибке API вернуть None (доступ закрыт)."""
+    if not user_id:
+        return False
+
+    channel_id = str(MAX_CHANNEL_ID).strip()
+    channel_ids = [channel_id]
+    unsigned = channel_id.lstrip("-")
+    other_sign = unsigned if channel_id.startswith("-") else f"-{unsigned}"
+    if other_sign not in channel_ids:
+        channel_ids.append(other_sign)
+
+    # Обычно проверяет сам «Оптимизатор». При отсутствии прав пробуем токен
+    # лид-бота, который уже администрирует этот канал и проверяет подписки.
+    tokens = list(dict.fromkeys(t for t in (TOKEN, LEAD_BOT_TOKEN) if t))
+    last_error = None
+    for token in tokens:
+        for target in channel_ids:
+            try:
+                data = call("GET", f"chats/{target}/members",
+                            query={"user_ids": [user_id]}, token=token)
+            except (RuntimeError, requests.RequestException) as exc:
+                last_error = exc
+                continue
+            members = (data or {}).get("members") or []
+            member = next((m for m in members
+                           if str(m.get("user_id")) == str(user_id)), None)
+            if member is None and len(members) == 1:
+                member = members[0]
+            if not member:
+                return False
+            return bool(member.get("join_time") or member.get("is_admin")
+                        or member.get("is_owner") or member.get("is_member"))
+
+    if last_error:
+        print("Не удалось проверить подписку в MAX API:", str(last_error)[:180])
+    return None
+
+
+def subscription_prompt(user_id, chat_id, status=False):
+    """Оставить пользователя вне расчёта и показать ссылку/повторную проверку."""
+    if status is None:
+        text = ("Сейчас не удалось проверить подписку. Попробуйте нажать «Я подписался» "
+                "чуть позже — после проверки я открою «Оптимизатор».")
+    else:
+        text = ("Чтобы открыть «Оптимизатор», подпишитесь на канал «No ! Routine» "
+                "и нажмите «Я подписался». После проверки сразу запущу расчёт.")
+    return send_direct(user_id, text, buttons=[[BTN_SUBSCRIBE], [BTN_CHECK_SUB]],
+                       chat_id=chat_id)
 
 
 # ── Файлы в MAX ──────────────────────────────────────────────────────────────
@@ -742,6 +799,24 @@ def handle_callback(callback):
     user_id = user.get("user_id")
     chat_id = dialog_for(user_id)
 
+    if payload == "sub:check":
+        status = is_subscribed(user_id)
+        if status is True:
+            answer_callback(callback_id, "Подписка подтверждена — запускаю «Оптимизатор».")
+            handle_optimizer(user_id, chat_id, payload="opt:start",
+                             name=user.get("name") or user.get("first_name") or "",
+                             username=user.get("username"))
+        else:
+            answer_callback(callback_id, "Подписка пока не подтверждена.")
+            subscription_prompt(user_id, chat_id, status=status)
+        return
+
+    status = is_subscribed(user_id)
+    if status is not True:
+        answer_callback(callback_id, "Доступ к расчёту откроется после проверки подписки.")
+        subscription_prompt(user_id, chat_id, status=status)
+        return
+
     if not payload.startswith("opt:"):
         # Кнопка из старого диалога (бот до переезда) — не теряем клик.
         answer_callback(callback_id, text_unknown())
@@ -752,6 +827,11 @@ def handle_callback(callback):
 
 
 def handle_text(user_id, chat_id, name, username, text):
+    status = is_subscribed(user_id)
+    if status is not True:
+        subscription_prompt(user_id, chat_id, status=status)
+        return
+
     lowered = text.strip().lower()
     if lowered in ("/start", "старт", "начать", "/старт", "заново", "оптимизатор",
                    "калькулятор", "расчёт", "расчет", "посчитай"):
@@ -781,6 +861,10 @@ def handle_bot_started(event):
     remember_dialog(user_id, chat_id)
     print("bot_started | user", user_id, "| chat", chat_id or "нет (пишу user_id)",
           "| payload", event.get("payload"))
+    status = is_subscribed(user_id)
+    if status is not True:
+        subscription_prompt(user_id, chat_id, status=status)
+        return
     handle_optimizer(user_id, chat_id, payload="opt:start",
                      name=user.get("name") or user.get("first_name") or "",
                      username=user.get("username"))

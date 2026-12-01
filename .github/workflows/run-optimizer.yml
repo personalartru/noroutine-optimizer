@@ -97,6 +97,9 @@ jobs:
         if: steps.probe.outputs.ready == 'true'
         env:
           MAX_BOT_TOKEN: ${{ secrets.MAX_BOT_TOKEN }}
+          # Тот же канал, который проверяет MAX-лид-бот; fallback сохраняет
+          # совместимость с уже настроенным рабочим окружением.
+          MAX_CHANNEL_ID: ${{ secrets.MAX_CHANNEL_ID || '-71062363105923' }}
           # Ваш user_id в MAX: сюда приходят заявки с финального шага. Вы должны
           # один раз запустить бота — MAX-бот пишет только запустившим его.
           MAX_ADMIN_CHAT_ID: ${{ secrets.MAX_ADMIN_CHAT_ID || '60669315' }}
