@@ -415,15 +415,16 @@ def flush_admin_leads():
 def notify_admin(user_id, name, request, username, session):
     """Заявка с финального шага: текст пользователя плюс его же расчёт."""
     calc = session.get("calc") or {}
-    who = name or "без имени"
+    who = optimizer.esc(name) if name else "без имени"
     if username:
-        who += f" (@{username})"
+        who += f" (@{optimizer.esc(username)})"
+    safe_user_id = optimizer.esc(user_id)
     lines = ["📩 Расчёт из «Оптимизатора»",
              f"Кто: {who}",
-             f"user_id: {user_id}",
-             f"Ссылка на профиль: https://max.ru/u/{user_id}",
+             f"user_id: {safe_user_id}",
+             f"Ссылка на профиль: https://max.ru/u/{safe_user_id}",
              "",
-             f"Текст запроса:\n{request}"]
+             f"Текст запроса:\n{optimizer.esc(request or '')}"]
     if calc:
         tools = ", ".join(t["label"] for t in (session.get("sav") or {}).get("tools", []))
         summary = (f"{calc.get('sphere_label')} · {calc.get('people')} чел · "

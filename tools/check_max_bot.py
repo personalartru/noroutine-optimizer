@@ -220,6 +220,18 @@ results.append(check("после заявки шаг закрыт, но расч
                      and bool((session_of() or {}).get("sav")),
                      str((session_of() or {}).get("step"))))
 
+# Пользовательские значения идут в MAX с format=html — отображаем их как текст.
+reset()
+max_bot.notify_admin(USER, "<img src=x>", "<b>заявка</b> & текст", "<i>ник</i>",
+                     session_of() or {})
+admin_text = messages_to(ADMIN)[0]["body"]["text"]
+results.append(check("HTML в имени, username и тексте заявки экранирован",
+                     "&lt;img src=x&gt;" in admin_text
+                     and "&lt;b&gt;заявка&lt;/b&gt; &amp; текст" in admin_text
+                     and "@&lt;i&gt;ник&lt;/i&gt;" in admin_text
+                     and "<img src=x>" not in admin_text
+                     and "<b>заявка</b>" not in admin_text))
+
 # 5. Регресс на прод-сбой: на шаге количества кнопки обязаны быть с type
 reset()
 max_bot.remember_dialog(USER2, DIALOG2)
